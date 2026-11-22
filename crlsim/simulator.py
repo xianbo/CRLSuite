@@ -38,6 +38,7 @@ class Simulator:
         )
         source_z = source.z if isinstance(source, Source) else source_plane
         initial = bundle.copy()
+        acceptance_bundle = bundle.copy()
         initial_weight = float(np.sum(bundle.weight))
         events = []
         constants = {}
@@ -68,13 +69,17 @@ class Simulator:
         aperture_loss = 0.0
         absorption_loss = 0.0
         detector_bundle = None
+        acceptance_detector_bundle = None
         detector_aperture_loss = 0.0
         detector_absorption_loss = 0.0
         for z, kind, stack_index, lens_index, surface_factor in events:
-            drift(bundle, z - current_z)
+            distance = z - current_z
+            drift(bundle, distance)
+            drift(acceptance_bundle, distance)
             current_z = z
             if kind == 3:
                 detector_bundle = bundle.copy()
+                acceptance_detector_bundle = acceptance_bundle.copy()
                 if detector.aperture is not None:
                     radial2 = np.sum(detector_bundle.position**2, axis=1)
                     rejected = detector_bundle.alive & (
@@ -83,6 +88,14 @@ class Simulator:
                     loss = float(np.sum(detector_bundle.weight[rejected]))
                     detector_bundle.alive[rejected] = False
                     detector_bundle.weight[rejected] = 0.0
+                    acceptance_radial2 = np.sum(
+                        acceptance_detector_bundle.position**2, axis=1
+                    )
+                    acceptance_rejected = acceptance_detector_bundle.alive & (
+                        acceptance_radial2 > (detector.aperture * 0.5) ** 2
+                    )
+                    acceptance_detector_bundle.alive[acceptance_rejected] = False
+                    acceptance_detector_bundle.weight[acceptance_rejected] = 0.0
                     detector_aperture_loss = aperture_loss + loss
                 else:
                     detector_aperture_loss = aperture_loss
@@ -99,6 +112,13 @@ class Simulator:
                     optical.mu,
                     surface_factor,
                 )
+                apply_lens(
+                    acceptance_bundle,
+                    stack,
+                    optical.delta,
+                    0.0,
+                    surface_factor,
+                )
                 aperture_loss += lost_aperture
                 absorption_loss += lost_absorption
                 snapshot = bundle
@@ -110,6 +130,7 @@ class Simulator:
                 weights.append(bundle.weight.copy())
                 labels.append(f"aperture_{stack_index}_before")
                 loss = apply_aperture(bundle, apertures[stack_index])
+                apply_aperture(acceptance_bundle, apertures[stack_index])
                 aperture_loss += loss
                 snapshot = bundle
                 label = f"aperture_{stack_index}"
@@ -130,6 +151,16 @@ class Simulator:
         envelope = self._envelope(trajectory)
         if detector_bundle is None:
             raise RuntimeError("detector event was not evaluated")
+        if acceptance_detector_bundle is None:
+            raise RuntimeError("acceptance detector event was not evaluated")
+        accepted_weight = float(np.sum(acceptance_detector_bundle.weight))
+        detected_weight = float(np.sum(detector_bundle.weight))
+        acceptance_fraction = (
+            accepted_weight / initial_weight if initial_weight > 0 else np.nan
+        )
+        transmission_within_acceptance = (
+            detected_weight / accepted_weight if accepted_weight > 0 else np.nan
+        )
         focus = self._focus(detector_bundle, detector.z)
         focal_positions = self._focal_positions(trajectory)
         return SimulationResult(
@@ -148,6 +179,9 @@ class Simulator:
                 "attenuation_model": "xraylib CS_Total_CP",
                 "mu_total_m_inv": [constants[index].mu for index in range(len(stacks))],
                 "focal_positions": focal_positions,
+                "acceptance_weight": accepted_weight,
+                "acceptance_fraction": acceptance_fraction,
+                "transmission_within_acceptance": transmission_within_acceptance,
             },
         )
 

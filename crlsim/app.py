@@ -1090,6 +1090,7 @@ class CRLSuiteApp(tk.Tk):
             table_axis.axis("off")
             headers = ["Item", "Position (m)", "X FWHM (µm)", "X Gauss (µm)"]
             headers += ["X div. FWHM (µrad)", "X div. Gauss (µrad)"]
+            headers += ["Acceptance", "T within acceptance"]
             if data["mode"] == "2D":
                 headers += [
                     "Y FWHM (µm)",
@@ -1123,6 +1124,10 @@ class CRLSuiteApp(tk.Tk):
                                 ),
                                 1e6,
                             ),
+                            self._report_number(stats.get("acceptance_fraction"), 1.0),
+                            self._report_number(
+                                stats.get("transmission_within_acceptance"), 1.0
+                            ),
                         ]
                     )
                 else:
@@ -1147,6 +1152,10 @@ class CRLSuiteApp(tk.Tk):
                                     stats.get("wavefront_divergence_gaussian_fwhm_x"),
                                 ),
                                 1e6,
+                            ),
+                            self._report_number(stats.get("acceptance_fraction"), 1.0),
+                            self._report_number(
+                                stats.get("transmission_within_acceptance"), 1.0
                             ),
                             self._report_number(stats.get("y_fwhm"), 1e6),
                             self._report_number(stats.get("y_gaussian_fwhm"), 1e6),
@@ -1646,6 +1655,12 @@ class CRLSuiteApp(tk.Tk):
                 self.result.stats.update(
                     self._angular_statistics(bundle.angle, bundle.weight)
                 )
+            self.result.stats["acceptance_fraction"] = self.result.metadata[
+                "acceptance_fraction"
+            ]
+            self.result.stats["transmission_within_acceptance"] = self.result.metadata[
+                "transmission_within_acceptance"
+            ]
             self.result.stats["attenuation_model"] = self.result.metadata[
                 "attenuation_model"
             ]
@@ -1708,6 +1723,8 @@ class CRLSuiteApp(tk.Tk):
                 "x_gaussian_fwhm",
                 "y_gaussian_fwhm",
                 "transmission",
+                "acceptance_fraction",
+                "transmission_within_acceptance",
                 "angular_fwhm_x",
                 "angular_fwhm_y",
                 "angular_gaussian_fwhm_x",

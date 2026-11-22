@@ -465,6 +465,7 @@ def simulate_wavefront(
     if initial_power <= 0:
         raise ValueError("source divergence is not represented by the wavefront grid")
     field *= np.sqrt(captured_power / initial_power)
+    acceptance_field = field.copy()
     initial_power = captured_power
     aperture_loss = 0.0
     absorption_loss = 0.0
@@ -512,11 +513,15 @@ def simulate_wavefront(
         if z < current_z:
             raise ValueError("wavefront elements cannot precede the source")
         field = _propagate(field, spacing, wavelength, z - current_z)
+        acceptance_field = _propagate(
+            acceptance_field, spacing, wavelength, z - current_z
+        )
         current_z = z
         if kind == 0:
             detector_mask = _detector_transfer(axes, detector)
             power_before = float(np.sum(np.abs(field) ** 2))
             field *= detector_mask
+            acceptance_field *= detector_mask
             aperture_loss += power_before - float(np.sum(np.abs(field) ** 2))
             envelope_z.append(z)
             record_envelope()
@@ -537,6 +542,14 @@ def simulate_wavefront(
             masked_field = field * lens_mask
             power_masked = float(np.sum(np.abs(masked_field) ** 2))
             field *= transfer
+            acceptance_field *= _lens_transfer(
+                axes,
+                stack,
+                optical.delta,
+                0.0,
+                stack.surface_factor(sub_index),
+                wavelength,
+            )
             power_after = float(np.sum(np.abs(field) ** 2))
             aperture_loss += power_before - power_masked
             absorption_loss += power_masked - power_after
@@ -554,12 +567,14 @@ def simulate_wavefront(
             aperture_mask = _aperture_transfer(axes, apertures[element_index])
             power_before = float(np.sum(np.abs(field) ** 2))
             field *= aperture_mask
+            acceptance_field *= aperture_mask
             blocked_power = power_before - float(np.sum(np.abs(field) ** 2))
             aperture_loss += blocked_power
             explicit_aperture_clipped |= blocked_power > 1e-8 * initial_power
         envelope_z.append(z)
         record_envelope()
     point_intensity = np.abs(field) ** 2
+    acceptance_point_intensity = np.abs(acceptance_field) ** 2
     optical_transmission = float(np.sum(point_intensity))
     magnification = _magnification(source, stacks, detector, energy_keV)
     focal_positions = (
@@ -570,13 +585,23 @@ def simulate_wavefront(
     if apply_source_convolution and source.spatial != "point":
         source_kernel = _source_kernel(source, axis, magnification)
         intensity = _centered_convolve(point_intensity, source_kernel)
+        acceptance_intensity = _centered_convolve(
+            acceptance_point_intensity, source_kernel
+        )
     else:
         intensity = point_intensity.copy()
+        acceptance_intensity = acceptance_point_intensity.copy()
     intensity = np.maximum(intensity, 0.0)
     intensity *= _detector_transfer(axes, detector)
+    acceptance_intensity *= _detector_transfer(axes, detector)
     convolved_power = float(np.sum(intensity))
     convolution_boundary_loss = max(optical_transmission - convolved_power, 0.0)
     transmission = convolved_power
+    acceptance_power = float(np.sum(acceptance_intensity))
+    acceptance_fraction = acceptance_power
+    transmission_within_acceptance = (
+        transmission / acceptance_power if acceptance_power > 0 else np.nan
+    )
     if source.dimension == 1:
         total = float(np.sum(intensity))
         centroid = float(np.sum(axis * intensity) / total)
@@ -589,6 +614,8 @@ def simulate_wavefront(
             "gaussian_fwhm": gaussian_fit_fwhm(axis, intensity),
             "weight": total,
             "transmission": transmission,
+            "acceptance_fraction": acceptance_fraction,
+            "transmission_within_acceptance": transmission_within_acceptance,
             "aperture_loss": aperture_loss,
             "absorption_loss": absorption_loss,
             "angular_spectrum_loss": 1.0 - captured_power,
@@ -632,6 +659,9 @@ def simulate_wavefront(
                 "captured_angular_power": captured_power,
                 "aperture_loss": aperture_loss,
                 "absorption_loss": absorption_loss,
+                "acceptance_power": acceptance_power,
+                "acceptance_fraction": acceptance_fraction,
+                "transmission_within_acceptance": transmission_within_acceptance,
                 "convolution_boundary_loss": convolution_boundary_loss,
                 "focal_position_method": (
                     "numerical covariance after explicit aperture clipping"
@@ -667,8 +697,11 @@ def simulate_wavefront(
             "x_fwhm_pixels": x_fwhm / pixel_size,
             "y_fwhm_pixels": y_fwhm / pixel_size,
             "transmission": transmission,
+            "acceptance_fraction": acceptance_fraction,
+            "transmission_within_acceptance": transmission_within_acceptance,
             "aperture_loss": aperture_loss,
             "absorption_loss": absorption_loss,
+            "acceptance_power": acceptance_power,
             "angular_spectrum_loss": 1.0 - captured_power,
             "convolution_boundary_loss": convolution_boundary_loss,
         }

@@ -138,6 +138,25 @@ def test_aperture_clipping_and_absorption_losses_are_separate():
     assert absorption_loss == pytest.approx(1.0 - np.exp(-1.0))
 
 
+def test_transmission_within_limiting_acceptance_excludes_clipped_rays():
+    rays = bundle([0.0, 0.6])
+    stack = LensStack(
+        0.0,
+        FixedMaterial(mu=2.0),
+        1,
+        radius=1.0,
+        aperture=1.0,
+        apex_thickness=0.5,
+    )
+
+    result = Simulator(10.0).run(rays, [stack], Detector(0.0))
+
+    assert result.metadata["acceptance_fraction"] == pytest.approx(0.5)
+    assert result.metadata["transmission_within_acceptance"] == pytest.approx(
+        np.exp(-1.0)
+    )
+
+
 def test_detector_aperture_is_included_in_reported_loss():
     rays = bundle([0.0, 0.4])
     result = Simulator(10.0).run(rays, [], Detector(0.0, aperture=0.5))

@@ -48,6 +48,27 @@ def test_wavefront_aperture_reduces_transmission():
     assert "wavefront_virtual_source_x" in result.stats
 
 
+def test_wavefront_reports_transmission_within_aperture_acceptance():
+    source = Source(
+        dimension=1,
+        spatial="point",
+        divergence="gaussian",
+        angular_size=30e-6,
+    )
+    result = simulate_wavefront(
+        source,
+        [],
+        [Aperture(0.05, "rectangular", 10e-6, 1e-3)],
+        Detector(0.1),
+        12.0,
+        points=2048,
+        window_m=1e-3,
+    )
+
+    assert 0.0 < result.stats["acceptance_fraction"] < 1.0
+    assert result.stats["transmission_within_acceptance"] == pytest.approx(1.0)
+
+
 def test_wavefront_2d_lens_produces_detector_image():
     source = Source(dimension=2, spatial="gaussian", size=(50e-6, 50e-6))
     lens = LensStack(0.1, BERYLLIUM, 1.0, 100e-6, 500e-6, 30e-6)
