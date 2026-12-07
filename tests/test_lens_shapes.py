@@ -44,6 +44,8 @@ def test_directional_lens_does_not_clip_flat_axis():
         1,
         radius=1.0,
         aperture=1.0,
+        aperture_y=20.0,
+        aperture_shape="rectangular",
         shape="parabolic",
         axis="x",
     )
@@ -51,6 +53,50 @@ def test_directional_lens_does_not_clip_flat_axis():
     apply_lens(rays, stack, delta=0.1, mu=0.0)
 
     np.testing.assert_array_equal(rays.alive, [True, True])
+
+
+def test_2d_elliptical_lens_aperture_uses_x_and_y_sizes():
+    rays = RayBundle(
+        position=np.array([[0.4, 0.0], [0.0, 0.9], [0.4, 0.9]]),
+        angle=np.zeros((3, 2)),
+        weight=np.ones(3),
+    )
+    stack = LensStack(
+        0.0,
+        FixedMaterial(),
+        1,
+        radius=2.0,
+        aperture=1.0,
+        aperture_y=2.0,
+        aperture_shape="elliptical",
+        axis="2D",
+    )
+
+    apply_lens(rays, stack, delta=0.0, mu=0.0)
+
+    np.testing.assert_array_equal(rays.alive, [True, True, False])
+
+
+def test_2d_rectangular_lens_aperture_uses_x_and_y_sizes():
+    rays = RayBundle(
+        position=np.array([[0.4, 0.9], [0.6, 0.0], [0.0, 1.1]]),
+        angle=np.zeros((3, 2)),
+        weight=np.ones(3),
+    )
+    stack = LensStack(
+        0.0,
+        FixedMaterial(),
+        1,
+        radius=2.0,
+        aperture=1.0,
+        aperture_y=2.0,
+        aperture_shape="rectangular",
+        axis="2D",
+    )
+
+    apply_lens(rays, stack, delta=0.0, mu=0.0)
+
+    np.testing.assert_array_equal(rays.alive, [True, False, False])
 
 
 def test_directional_lens_acts_as_x_lens_in_one_dimension():

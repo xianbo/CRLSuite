@@ -4,6 +4,7 @@ import pytest
 from crlsim import BERYLLIUM, DIAMOND, Aperture, Detector, LensStack, Source
 from crlsim.wavefront import (
     _phase_gradient,
+    normalize_wave_points,
     simulate_wavefront,
     simulate_wavefront_adaptive,
 )
@@ -21,6 +22,25 @@ def test_wavefront_free_space_preserves_power():
         pytest.approx(1.0, rel=1e-10)
     )
     assert result.stats["wave_pixel_size"] == pytest.approx(1e-3 / 256)
+
+
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [(1, 32), (32, 32), (33, 64), (1000, 1024), (65536, 65536)],
+)
+def test_wave_points_round_up_to_next_power_of_two(requested, expected):
+    assert normalize_wave_points(requested) == expected
+
+
+def test_wavefront_rounds_non_power_of_two_grid():
+    source = Source(dimension=1, spatial="point")
+
+    result = simulate_wavefront(
+        source, [], [], Detector(0.1), 12.0, points=1000, window_m=1e-3
+    )
+
+    assert result.profile.shape == (1024,)
+    assert result.metadata["points"] == 1024
 
 
 def test_wavefront_aperture_reduces_transmission():
@@ -87,6 +107,41 @@ def test_wavefront_2d_lens_produces_detector_image():
     assert [item["label"] for item in focal_positions] == ["stack_0"]
     assert np.isfinite(focal_positions[0]["focus_m"]["x"])
     assert np.isfinite(focal_positions[0]["focus_m"]["y"])
+
+
+def test_wavefront_2d_rectangular_lens_aperture_uses_x_and_y_sizes():
+    source = Source(
+        dimension=2,
+        spatial="point",
+        divergence="gaussian",
+        angular_size=(50e-6, 50e-6),
+    )
+    lens = LensStack(
+        0.01,
+        BERYLLIUM,
+        1.0,
+        1e-3,
+        100e-6,
+        aperture_y=200e-6,
+        aperture_shape="rectangular",
+        axis="2D",
+    )
+
+    result = simulate_wavefront(
+        source,
+        [lens],
+        [],
+        Detector(0.01 + 1e-12),
+        12.0,
+        points=128,
+        window_m=400e-6,
+        apply_source_convolution=False,
+    )
+
+    x, y = np.meshgrid(result.coordinates_x, result.coordinates_y, indexing="xy")
+    tolerance = np.max(result.profile) * 1e-20
+    assert np.all(result.profile[np.abs(x) > 50e-6] < tolerance)
+    assert np.all(result.profile[np.abs(y) > 100e-6] < tolerance)
 
 
 def test_wavefront_stack_focus_uses_point_source_conjugate():

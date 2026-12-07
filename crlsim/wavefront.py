@@ -31,6 +31,12 @@ def _axis(size: float, points: int) -> np.ndarray:
     return np.asarray((np.arange(points) - points // 2) * (size / points))
 
 
+def normalize_wave_points(points: int) -> int:
+    if not isinstance(points, int) or points <= 0:
+        raise ValueError("wavefront points must be a positive integer")
+    return max(32, 1 << (points - 1).bit_length())
+
+
 def _point_source_field(
     source: Source,
     points: int,
@@ -111,7 +117,7 @@ def _stack_focal_positions(
     source: Source, stacks: list[LensStack], energy_keV: float
 ) -> list[dict[str, object]]:
     matrices = np.repeat(np.eye(2)[None, :, :], source.dimension, axis=0)
-    events = []
+    events: list[tuple[float, int, LensStack, float, float]] = []
     last_element = {}
     for stack_index, stack in enumerate(stacks):
         delta = stack.material.optical_constants(energy_keV).delta
@@ -337,12 +343,16 @@ def _lens_transfer(
         radial2 = x**2 if stack.axis == "x" else y**2
     else:
         radial2 = aperture_r2
-    if stack.axis == "x" and len(axes) == 2:
-        inside = np.abs(x) <= stack.aperture * 0.5
-    elif stack.axis == "y" and len(axes) == 2:
-        inside = np.abs(y) <= stack.aperture * 0.5
+    if len(axes) == 2 and stack.aperture_shape == "rectangular":
+        inside = (np.abs(x) <= stack.aperture * 0.5) & (
+            np.abs(y) <= stack.resolved_aperture_y * 0.5
+        )
+    elif len(axes) == 2:
+        inside = (x / (stack.aperture * 0.5)) ** 2 + (
+            y / (stack.resolved_aperture_y * 0.5)
+        ) ** 2 <= 1.0
     else:
-        inside = aperture_r2 <= (stack.aperture * 0.5) ** 2
+        inside = np.abs(x) <= stack.aperture * 0.5
     if stack.shape == "parabolic":
         thickness = stack.apex_thickness + factor * radial2 / stack.radius
     else:
@@ -438,8 +448,7 @@ def simulate_wavefront(
     source_offset: np.ndarray | None = None,
     apply_source_convolution: bool = True,
 ) -> WavefrontResult:
-    if points < 32 or points & (points - 1):
-        raise ValueError("wavefront points must be a power of two and at least 32")
+    points = normalize_wave_points(points)
     if source.dimension == 2 and points > 2048:
         raise ValueError(
             "2D wavefront points cannot exceed 2048; reduce the window to improve "
@@ -495,13 +504,15 @@ def simulate_wavefront(
                 envelope_upper[name].append(np.nan)
 
     record_envelope()
-    events = []
+    events: list[tuple[float, float, int, int]] = []
     constants = {}
     stack_last_lens = {}
     for stack_index, stack in enumerate(stacks):
         constants[stack_index] = stack.material.optical_constants(energy_keV)
         for lens_index, z in enumerate(stack.centers):
             events.append((float(z), 1, stack_index, lens_index))
+        if stack.thickness_error is not None:
+            events.append((float(stack.z), 1.5, stack_index, -1))
         stack_last_lens[stack_index] = stack.element_count - 1
     for aperture_index, aperture in enumerate(apertures):
         events.append((float(aperture.z), 2, aperture_index, -1))
@@ -561,6 +572,19 @@ def simulate_wavefront(
                         "focus_m": _field_waist_positions(field, axis, wavelength, z),
                     }
                 )
+        elif kind == 1.5:
+            stack = stacks[element_index]
+            optical = constants[element_index]
+            if stack.thickness_error is not None:
+                x_grid, y_grid = (
+                    np.meshgrid(*axes, indexing="xy")
+                    if len(axes) == 2
+                    else (axes[0], np.zeros_like(axes[0]))
+                )
+                error = stack.thickness_error.sample(x_grid, y_grid).thickness_m
+                phase = np.exp(-1j * 2.0 * np.pi / wavelength * optical.delta * error)
+                field *= phase
+                acceptance_field *= phase
         else:
             envelope_z.append(z)
             record_envelope()
@@ -669,6 +693,12 @@ def simulate_wavefront(
                     else "ABCD (lens-aperture diffraction not included)"
                 ),
                 "focal_positions": focal_positions,
+                "thickness_errors": [
+                    stack.thickness_error.metadata
+                    if stack.thickness_error is not None
+                    else None
+                    for stack in stacks
+                ],
                 "boundary_z": envelope_z,
                 "boundary_lower_x": envelope_lower["x"],
                 "boundary_upper_x": envelope_upper["x"],
@@ -747,6 +777,12 @@ def simulate_wavefront(
                 else "ABCD (lens-aperture diffraction not included)"
             ),
             "focal_positions": focal_positions,
+            "thickness_errors": [
+                stack.thickness_error.metadata
+                if stack.thickness_error is not None
+                else None
+                for stack in stacks
+            ],
             "boundary_z": envelope_z,
             "boundary_lower_x": envelope_lower["x"],
             "boundary_upper_x": envelope_upper["x"],
@@ -768,6 +804,7 @@ def simulate_wavefront_adaptive(
     minimum_fwhm_pixels: float = 4.0,
 ) -> WavefrontResult:
     requested_points = points
+    points = normalize_wave_points(points)
     requested_window = window_m
     maximum_points = 1048576 if source.dimension == 1 else 2048
     refinements = 0

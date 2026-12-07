@@ -27,6 +27,13 @@ from .profiles import (
 )
 from .simulator import Simulator, simulate
 from .sources import Source
+from .thickness_errors import (
+    ResolvedThicknessError,
+    ThicknessMap,
+    ThicknessSamples,
+    load_thickness_map,
+    resolve_thickness_error,
+)
 
 __all__ = [
     "ALUMINUM",
@@ -46,11 +53,16 @@ __all__ = [
     "Simulator",
     "Source",
     "Trajectory",
+    "ThicknessMap",
+    "ThicknessSamples",
+    "ResolvedThicknessError",
     "gaussian_fit_fwhm",
     "interpolated_fwhm",
     "simulate",
     "statistics",
     "statistics2d",
+    "load_thickness_map",
+    "resolve_thickness_error",
     "weighted_profile",
     "weighted_profile2d",
 ]

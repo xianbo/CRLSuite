@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .materials import Material
+from .thickness_errors import ResolvedThicknessError
 
 
 @dataclass
@@ -59,6 +60,11 @@ class LensStack:
     pitch: float = 0.0
     shape: str = "parabolic"
     axis: str | None = None
+    aperture_y: float | None = None
+    aperture_shape: str = "elliptical"
+    thickness_error: ResolvedThicknessError | None = field(
+        default=None, compare=False, repr=False
+    )
 
     def __post_init__(self):
         if not np.isfinite(self.z):
@@ -70,7 +76,14 @@ class LensStack:
         ):
             raise ValueError("count must be positive in 0.5-lens steps")
         dimensions = np.asarray(
-            (self.radius, self.aperture, self.apex_thickness, self.pitch), dtype=float
+            (
+                self.radius,
+                self.aperture,
+                self.resolved_aperture_y,
+                self.apex_thickness,
+                self.pitch,
+            ),
+            dtype=float,
         )
         if (
             np.any(~np.isfinite(dimensions))
@@ -82,7 +95,12 @@ class LensStack:
             raise ValueError("invalid lens dimensions")
         if self.shape not in ("parabolic", "spherical"):
             raise ValueError("unsupported lens shape")
-        if self.shape == "spherical" and self.aperture > 1.9 * self.radius:
+        if self.aperture_shape not in ("rectangular", "elliptical"):
+            raise ValueError("unsupported lens aperture shape")
+        if (
+            self.shape == "spherical"
+            and self.maximum_profile_radius > 0.95 * self.radius
+        ):
             raise ValueError("spherical lens aperture must not exceed 95% of diameter")
         if self.axis not in (None, "2D", "x", "y"):
             raise ValueError("focus axis must be '2D', 'x', or 'y'")
@@ -103,6 +121,20 @@ class LensStack:
         if lens_index == self.element_count - 1 and self.count % 1.0 == 0.5:
             return 0.5
         return 1.0
+
+    @property
+    def resolved_aperture_y(self) -> float:
+        return self.aperture if self.aperture_y is None else self.aperture_y
+
+    @property
+    def maximum_profile_radius(self) -> float:
+        if self.axis == "x":
+            return self.aperture * 0.5
+        if self.axis == "y":
+            return self.resolved_aperture_y * 0.5
+        if self.aperture_shape == "rectangular":
+            return float(0.5 * np.hypot(self.aperture, self.resolved_aperture_y))
+        return 0.5 * max(self.aperture, self.resolved_aperture_y)
 
 
 @dataclass(frozen=True)

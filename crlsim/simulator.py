@@ -11,7 +11,7 @@ from .models import (
     SimulationResult,
     Trajectory,
 )
-from .optics import apply_aperture, apply_lens, drift
+from .optics import apply_aperture, apply_lens, apply_thickness_error, drift
 from .sources import Source
 
 
@@ -40,7 +40,7 @@ class Simulator:
         initial = bundle.copy()
         acceptance_bundle = bundle.copy()
         initial_weight = float(np.sum(bundle.weight))
-        events = []
+        events: list[tuple[float, float, int, int, float]] = []
         constants = {}
         for stack_index, stack in enumerate(stacks):
             constants[stack_index] = stack.material.optical_constants(self.energy_keV)
@@ -54,6 +54,8 @@ class Simulator:
                         stack.surface_factor(lens_index),
                     )
                 )
+            if stack.thickness_error is not None:
+                events.append((float(stack.z), 1.5, stack_index, -1, 0.0))
         events.append((float(detector.z), 3, -1, -1, 0.0))
         for aperture_index, aperture in enumerate(apertures):
             events.append((float(aperture.z), 2, aperture_index, -1, 0.0))
@@ -123,6 +125,13 @@ class Simulator:
                 absorption_loss += lost_absorption
                 snapshot = bundle
                 label = f"stack_{stack_index}_lens_{lens_index}"
+            elif kind == 1.5:
+                stack = stacks[stack_index]
+                optical = constants[stack_index]
+                apply_thickness_error(bundle, stack, optical.delta)
+                apply_thickness_error(acceptance_bundle, stack, optical.delta)
+                snapshot = bundle
+                label = f"stack_{stack_index}_thickness_error"
             else:
                 z_values.append(z)
                 positions.append(bundle.position.copy())
@@ -179,6 +188,12 @@ class Simulator:
                 "attenuation_model": "xraylib CS_Total_CP",
                 "mu_total_m_inv": [constants[index].mu for index in range(len(stacks))],
                 "focal_positions": focal_positions,
+                "thickness_errors": [
+                    stack.thickness_error.metadata
+                    if stack.thickness_error is not None
+                    else None
+                    for stack in stacks
+                ],
                 "acceptance_weight": accepted_weight,
                 "acceptance_fraction": acceptance_fraction,
                 "transmission_within_acceptance": transmission_within_acceptance,

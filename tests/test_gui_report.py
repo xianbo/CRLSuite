@@ -51,3 +51,14 @@ def test_report_parameter_tables_are_pure():
     tables = CRLSuiteApp._report_parameter_tables(data)
     assert tables[1][2][0][0] == "CRL1"
     assert data == original
+
+
+def test_gui_input_updates_wave_points_to_normalized_value():
+    app = CRLSuiteApp()
+    try:
+        app.vars["wave_points"].set("1000")
+        data = app._inputs()
+        assert data["wave_points"] == 1024
+        assert app.vars["wave_points"].get() == "1024"
+    finally:
+        app.destroy()

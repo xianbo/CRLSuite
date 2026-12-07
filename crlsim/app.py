@@ -34,7 +34,8 @@ from .profiles import (
 )
 from .simulator import Simulator
 from .sources import Source
-from .wavefront import simulate_wavefront_adaptive
+from .thickness_errors import resolve_thickness_error
+from .wavefront import normalize_wave_points, simulate_wavefront_adaptive
 
 BG = "#f3f5f8"
 PANEL = "#ffffff"
@@ -352,7 +353,7 @@ class CRLSuiteApp(tk.Tk):
         self._field(form, "Source offset (m)", "source_z", "0.0", 5, 1)
         self._field(form, "Ray count", "ray_count", "20000", 6, 0)
         self._field(form, "Seed", "seed", "1", 6, 1)
-        self._field(form, "Wave points", "wave_points", "65536", 7, 0)
+        self._field(form, "Wave points (rounded to 2ⁿ)", "wave_points", "65536", 7, 0)
         self._field(form, "Wave window (mm)", "wave_window", "2.0", 7, 1)
         self._update_source_field_labels()
 
@@ -557,19 +558,33 @@ class CRLSuiteApp(tk.Tk):
         return values
 
     def add_stack(self, data=None, index=None):
-        values = data or {
+        defaults = {
             "location": "2.0",
             "material": "Be",
             "shape": "parabolic",
             "count": "10",
             "radius": "0.05",
             "aperture": "0.5",
+            "aperture_y": "0.5",
+            "aperture_shape": "elliptical",
             "apex": "0.03",
             "pitch": "0.08",
             "axis": "2D",
             "enabled": "true",
+            "error_files": "",
+            "error_dataset": "thickness_residual",
+            "error_pixel_x_um": "1.0",
+            "error_pixel_y_um": "1.0",
+            "error_unit": "µm",
+            "error_mode": "stack",
+            "error_phase": "out_of_phase",
         }
-        values.setdefault("enabled", "true")
+        values = {**defaults, **(data or {})}
+        values["aperture_y"] = values.get("aperture_y", values["aperture"])
+        if isinstance(values["error_files"], (list, tuple)):
+            values["error_files"] = "|".join(
+                str(path) for path in values["error_files"]
+            )
         row = {key: tk.StringVar(value=value) for key, value in values.items()}
         for var in row.values():
             var.trace_add("write", self._changed)
@@ -629,7 +644,13 @@ class CRLSuiteApp(tk.Tk):
             ("Shape", "shape", ("parabolic", "spherical")),
             ("Lens count", "count", None),
             ("R (mm)", "radius", None),
-            ("Aperture (mm)", "aperture", None),
+            ("Aperture X (mm)", "aperture", None),
+            ("Aperture Y (mm)", "aperture_y", None),
+            (
+                "Aperture shape",
+                "aperture_shape",
+                ("elliptical", "rectangular"),
+            ),
             ("Apex (mm)", "apex", None),
             ("Pitch (mm)", "pitch", None),
         )
@@ -649,9 +670,133 @@ class CRLSuiteApp(tk.Tk):
             else:
                 control = ttk.Entry(box, textvariable=row[key], width=10)
             control.pack(fill="x")
-            if key == "axis" and self.vars["mode"].get() == "1D":
+            if (
+                key in ("axis", "aperture_y", "aperture_shape")
+                and self.vars["mode"].get() == "1D"
+            ):
                 control.configure(state="disabled")
             form.columnconfigure(pos % 2, weight=1)
+        error_box = ttk.Frame(form, style="Page.TFrame")
+        error_box.grid(
+            row=1 + len(fieldspec) // 2,
+            column=1,
+            sticky="ew",
+            padx=3,
+            pady=3,
+        )
+        ttk.Label(error_box, text="Thickness error", style="Sub.TLabel").pack(
+            anchor="w"
+        )
+        error_controls = ttk.Frame(error_box, style="Page.TFrame")
+        error_controls.pack(fill="x")
+        loaded = bool(row["error_files"].get().strip())
+        ttk.Label(
+            error_controls,
+            text="Loaded" if loaded else "Not loaded",
+            foreground="#25845b" if loaded else MUTED,
+        ).pack(side="left")
+        ttk.Button(
+            error_controls,
+            text="Edit…" if loaded else "Load…",
+            width=7,
+            command=partial(self._open_error_profile_dialog, index),
+        ).pack(side="right")
+        if loaded:
+            ttk.Button(
+                error_controls,
+                text="Remove",
+                width=7,
+                command=partial(self._remove_error_profile, index),
+            ).pack(side="right", padx=(0, 3))
+
+    def _remove_error_profile(self, index):
+        self.stack_rows[index]["error_files"].set("")
+        self._render_optics()
+        self.schedule_preview()
+
+    def _open_error_profile_dialog(self, index):
+        row = self.stack_rows[index]
+        dialog = tk.Toplevel(self)
+        dialog.title(f"CRL{index + 1} thickness error")
+        dialog.transient(self)
+        dialog.grab_set()
+        body = ttk.Frame(dialog, padding=12)
+        body.pack(fill="both", expand=True)
+
+        def browse():
+            paths = filedialog.askopenfilenames(
+                parent=dialog,
+                title="Load thickness error profiles",
+                filetypes=(
+                    ("Thickness profiles", "*.h5 *.hdf5 *.csv *.txt *.dat"),
+                    ("HDF5 files", "*.h5 *.hdf5"),
+                    ("CSV files", "*.csv"),
+                    ("Text files", "*.txt *.dat"),
+                    ("All files", "*.*"),
+                ),
+            )
+            if paths:
+                row["error_files"].set("|".join(paths))
+
+        def close_dialog():
+            dialog.destroy()
+            self._render_optics()
+            self.schedule_preview()
+
+        ttk.Button(body, text="Load file(s)…", command=browse).grid(
+            row=0, column=0, sticky="w", pady=(0, 6)
+        )
+        ttk.Button(body, text="Clear", command=lambda: row["error_files"].set("")).grid(
+            row=0, column=1, sticky="w", pady=(0, 6)
+        )
+        ttk.Label(
+            body,
+            textvariable=row["error_files"],
+            style="Muted.TLabel",
+            wraplength=620,
+        ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        ttk.Label(
+            body,
+            text=(
+                "CSV/TXT may be a 1D profile, 2D matrix, or X,Y,thickness list. "
+                "XYZ coordinates are interpreted as metres and override pixel sizes."
+            ),
+            style="Muted.TLabel",
+            wraplength=620,
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        fields = (
+            ("HDF5 dataset", "error_dataset", None),
+            ("Pixel size X (µm)", "error_pixel_x_um", None),
+            ("Pixel size Y (µm)", "error_pixel_y_um", None),
+            ("Thickness unit", "error_unit", ("m", "mm", "µm", "um", "nm")),
+            ("Error type", "error_mode", ("stack", "single_lens")),
+            (
+                "Single-lens scaling",
+                "error_phase",
+                ("out_of_phase", "in_phase"),
+            ),
+        )
+        for field_index, (label, key, options) in enumerate(fields, start=3):
+            ttk.Label(body, text=label).grid(
+                row=field_index, column=0, sticky="w", padx=(0, 8), pady=3
+            )
+            control: tk.Widget
+            if options:
+                control = ttk.Combobox(
+                    body,
+                    textvariable=row[key],
+                    values=options,
+                    state="readonly",
+                )
+            else:
+                control = ttk.Entry(body, textvariable=row[key])
+            if key == "error_pixel_y_um" and self.vars["mode"].get() == "1D":
+                control.configure(state="disabled")
+            control.grid(row=field_index, column=1, sticky="ew", pady=3)
+        ttk.Button(body, text="Done", command=close_dialog).grid(
+            row=len(fields) + 3, column=1, sticky="e", pady=(10, 0)
+        )
+        body.columnconfigure(1, weight=1)
 
     def move_optic(self, index, delta):
         target = index + delta
@@ -806,9 +951,21 @@ class CRLSuiteApp(tk.Tk):
         for index, row in enumerate(self.stack_rows):
             try:
                 item = {key: value.get().strip() for key, value in row.items()}
-                for key in ("location", "radius", "aperture", "apex", "pitch"):
+                for key in (
+                    "location",
+                    "radius",
+                    "aperture",
+                    "aperture_y",
+                    "apex",
+                    "pitch",
+                ):
                     item[key] = float(item[key])
                 item["count"] = float(item["count"])
+                item["error_pixel_x_um"] = float(item["error_pixel_x_um"])
+                item["error_pixel_y_um"] = float(item["error_pixel_y_um"])
+                item["error_files"] = [
+                    path for path in item["error_files"].split("|") if path
+                ]
                 if item["shape"] == "cylindrical":
                     item["shape"] = "parabolic"
                 if item["axis"] == "both":
@@ -819,7 +976,10 @@ class CRLSuiteApp(tk.Tk):
                     or not np.isclose(item["count"] * 2.0, round(item["count"] * 2.0))
                     or item["radius"] <= 0
                     or item["aperture"] <= 0
+                    or item["aperture_y"] <= 0
                     or item["pitch"] <= 0
+                    or item["error_files"]
+                    and (item["error_pixel_x_um"] <= 0 or item["error_pixel_y_um"] <= 0)
                 ):
                     raise ValueError
                 output.append(item)
@@ -855,11 +1015,19 @@ class CRLSuiteApp(tk.Tk):
             values = stack_values if kind == "stack" else aperture_values
             rows = self.stack_rows if kind == "stack" else self.aperture_rows
             optics.append({"type": kind, **values[rows.index(row)]})
+        requested_wave_points = self._number("wave_points", True, True)
+        wave_points = normalize_wave_points(requested_wave_points)
+        if wave_points != requested_wave_points:
+            self.applying_configuration = True
+            try:
+                self.vars["wave_points"].set(str(wave_points))
+            finally:
+                self.applying_configuration = False
         data = {
             "mode": self.vars["mode"].get(),
             "energy": self._number("energy", True),
             "engine": self.vars["engine"].get(),
-            "wave_points": self._number("wave_points", True, True),
+            "wave_points": wave_points,
             "wave_window": self._number("wave_window", True),
             "spatial_kind": self.vars["spatial_kind"].get(),
             "size_x": 0.0
@@ -990,10 +1158,18 @@ class CRLSuiteApp(tk.Tk):
                 if any(not str(optic[key]).strip() for key in text_required):
                     raise ValueError
                 if kind == "stack":
+                    aperture_y = float(optic.get("aperture_y", optic["aperture"]))
+                    aperture_shape = str(optic.get("aperture_shape", "elliptical"))
                     stack_count += 1
-                    if values["count"] < 0.5 or any(
-                        values[key] <= 0 for key in ("radius", "aperture", "pitch")
+                    if (
+                        values["count"] < 0.5
+                        or any(
+                            values[key] <= 0 for key in ("radius", "aperture", "pitch")
+                        )
+                        or aperture_y <= 0
                     ):
+                        raise ValueError
+                    if aperture_shape not in ("elliptical", "rectangular"):
                         raise ValueError
                 elif values["size_x"] <= 0 or values["size_y"] <= 0:
                     raise ValueError
@@ -1274,6 +1450,8 @@ class CRLSuiteApp(tk.Tk):
             source_row.append(f"{data['div_y']:.6g}")
         crl_rows = []
         for index, stack in enumerate(data["stacks"]):
+            aperture_y = stack.get("aperture_y", stack["aperture"])
+            aperture_shape = stack.get("aperture_shape", "elliptical")
             crl_rows.append(
                 [
                     f"CRL{index + 1}",
@@ -1285,6 +1463,8 @@ class CRLSuiteApp(tk.Tk):
                     f"{stack['count']:.5g}",
                     f"{stack['radius']:.5g}",
                     f"{stack['aperture']:.5g}",
+                    f"{aperture_y:.5g}",
+                    aperture_shape,
                     f"{stack['apex']:.5g}",
                     f"{stack['pitch']:.5g}",
                 ]
@@ -1302,7 +1482,9 @@ class CRLSuiteApp(tk.Tk):
                     "Shape",
                     "N",
                     "R (mm)",
-                    "Ap. (mm)",
+                    "Ap. X (mm)",
+                    "Ap. Y (mm)",
+                    "Ap. shape",
                     "Apex (mm)",
                     "Pitch (mm)",
                 ],
@@ -1410,6 +1592,18 @@ class CRLSuiteApp(tk.Tk):
                     count=item["count"],
                     radius=item["radius"] * 1e-3,
                     aperture=item["aperture"] * 1e-3,
+                    aperture_y=item["aperture_y"] * 1e-3,
+                    aperture_shape=item["aperture_shape"],
+                    thickness_error=resolve_thickness_error(
+                        item["error_files"],
+                        item["error_pixel_x_um"] * 1e-6,
+                        item["error_pixel_y_um"] * 1e-6,
+                        item["error_unit"],
+                        item["error_mode"],
+                        item["error_phase"],
+                        item["count"],
+                        item["error_dataset"] or None,
+                    ),
                     apex_thickness=item["apex"] * 1e-3,
                     pitch=item["pitch"] * 1e-3,
                     shape=item["shape"],
@@ -1921,7 +2115,10 @@ class CRLSuiteApp(tk.Tk):
             focus_marks = [axis_focus] if np.isfinite(axis_focus) else []
         ax.axhline(0, color="#aab3c2", linewidth=0.8)
         ax.plot(source_z, 0, marker="o", color="#25845b", markersize=6)
-        aperture_um = [item["aperture"] * 1000.0 for item in data["stacks"]]
+        aperture_um = [
+            item["aperture" if axis_name == "x" else "aperture_y"] * 1000.0
+            for item in data["stacks"]
+        ]
         if schematic_result is not None and "boundary_z" in schematic_result.metadata:
             beam_values = np.r_[lower, boundary_upper]
             finite_beam_values = beam_values[np.isfinite(beam_values)]
@@ -1973,7 +2170,7 @@ class CRLSuiteApp(tk.Tk):
         )
         for index, item in enumerate(data["stacks"]):
             z = item["location"]
-            height = item["aperture"] * 1000.0
+            height = item["aperture" if axis_name == "x" else "aperture_y"] * 1000.0
             enabled = item["enabled"]
             powered = data["mode"] == "1D" or item["axis"] in ("2D", axis_name)
             half_width = zmax * 0.008
