@@ -1,5 +1,11 @@
 import numpy as np
 
+from .geometry import (
+    active_axes_and_radial2,
+    explicit_aperture_mask,
+    lens_aperture_mask,
+    nominal_lens_geometry,
+)
 from .models import Aperture, LensStack, RayBundle
 
 
@@ -10,14 +16,8 @@ def drift(bundle: RayBundle, distance: float) -> None:
 def _coordinates(
     bundle: RayBundle, stack: LensStack
 ) -> tuple[np.ndarray, tuple[int, ...]]:
-    if stack.axis in ("x", "y") and bundle.dimension == 2:
-        index = 0 if stack.axis == "x" else 1
-        radial2 = bundle.position[:, index] ** 2
-        active: tuple[int, ...] = (index,)
-    else:
-        radial2 = np.sum(bundle.position**2, axis=1)
-        active = tuple(range(bundle.dimension))
-    return radial2, active
+    coordinates = tuple(bundle.position[:, index] for index in range(bundle.dimension))
+    return active_axes_and_radial2(coordinates, stack.axis)
 
 
 def apply_lens(
@@ -30,31 +30,25 @@ def apply_lens(
     assert bundle.alive is not None
     radial2, active = _coordinates(bundle, stack)
     before = float(np.sum(bundle.weight))
-    if bundle.dimension == 2:
-        x = bundle.position[:, 0]
-        y = bundle.position[:, 1]
-        if stack.aperture_shape == "rectangular":
-            inside = (np.abs(x) <= stack.aperture * 0.5) & (
-                np.abs(y) <= stack.resolved_aperture_y * 0.5
-            )
-        else:
-            inside = (x / (stack.aperture * 0.5)) ** 2 + (
-                y / (stack.resolved_aperture_y * 0.5)
-            ) ** 2 <= 1.0
-    else:
-        inside = np.abs(bundle.position[:, 0]) <= stack.aperture * 0.5
+    coordinates = tuple(bundle.position[:, index] for index in range(bundle.dimension))
+    inside = lens_aperture_mask(
+        coordinates,
+        stack.aperture,
+        stack.resolved_aperture_y,
+        stack.aperture_shape,
+    )
     clipped = bundle.alive & ~inside
     bundle.alive[clipped] = False
     bundle.weight[clipped] = 0.0
     aperture_loss = before - float(np.sum(bundle.weight))
     valid = bundle.alive
-    if stack.shape == "parabolic":
-        thickness = stack.apex_thickness + surface_factor * radial2 / stack.radius
-        denominator = np.full(len(bundle.position), stack.radius / surface_factor)
-    else:
-        root = np.sqrt(np.maximum(stack.radius**2 - radial2, 0.0))
-        thickness = stack.apex_thickness + surface_factor * 2.0 * (stack.radius - root)
-        denominator = root / surface_factor
+    thickness, denominator = nominal_lens_geometry(
+        radial2,
+        stack.shape,
+        stack.radius,
+        stack.apex_thickness,
+        surface_factor,
+    )
     pre_absorption = float(np.sum(bundle.weight))
     bundle.weight[valid] *= np.exp(-mu * thickness[valid])
     absorption_loss = pre_absorption - float(np.sum(bundle.weight))
@@ -84,19 +78,15 @@ def apply_thickness_error(bundle: RayBundle, stack: LensStack, delta: float) -> 
 
 def apply_aperture(bundle: RayBundle, aperture: Aperture) -> float:
     assert bundle.alive is not None
-    x = bundle.position[:, 0] - aperture.offset_x
-    if bundle.dimension == 2:
-        y = bundle.position[:, 1] - aperture.offset_y
-    else:
-        y = np.zeros(len(bundle.position))
-    if aperture.shape == "rectangular":
-        inside = (np.abs(x) <= aperture.size_x * 0.5) & (
-            np.abs(y) <= aperture.size_y * 0.5
-        )
-    else:
-        inside = (x / (aperture.size_x * 0.5)) ** 2 + (
-            y / (aperture.size_y * 0.5)
-        ) ** 2 <= 1.0
+    coordinates = tuple(bundle.position[:, index] for index in range(bundle.dimension))
+    inside = explicit_aperture_mask(
+        coordinates,
+        aperture.size_x,
+        aperture.size_y,
+        aperture.shape,
+        aperture.offset_x,
+        aperture.offset_y,
+    )
     rejected = bundle.alive & ~inside
     loss = float(np.sum(bundle.weight[rejected]))
     bundle.alive[rejected] = False

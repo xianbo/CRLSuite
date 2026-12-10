@@ -17,6 +17,40 @@ class FixedMaterial:
         return OpticalConstants(self.delta, 0.0, self.mu)
 
 
+def test_ray_simulator_exports_preserve_identity():
+    import crlsim
+    from crlsim import ray, simulator
+    from crlsim.ray import engine
+
+    assert crlsim.Simulator is simulator.Simulator is ray.Simulator is engine.Simulator
+    assert crlsim.simulate is simulator.simulate is ray.simulate is engine.simulate
+
+
+def test_colocated_ray_event_priority_and_stable_order():
+    from crlsim.ray.events import plan_events
+
+    stacks = [
+        LensStack(1.0, FixedMaterial(), 1, radius=1.0, aperture=1.0),
+        LensStack(1.0, FixedMaterial(), 1, radius=1.0, aperture=1.0),
+    ]
+    events = plan_events(
+        stacks,
+        Detector(1.0),
+        [
+            Aperture(1.0, "rectangular", 1.0, 1.0),
+            Aperture(1.0, "rectangular", 1.0, 1.0),
+        ],
+    )
+
+    assert [(event.priority, event.element_index) for event in events] == [
+        (1.0, 0),
+        (1.0, 1),
+        (2.0, 0),
+        (2.0, 1),
+        (3.0, -1),
+    ]
+
+
 def bundle(position, angle=None):
     positions = np.asarray(position, dtype=float)
     if positions.ndim == 1:

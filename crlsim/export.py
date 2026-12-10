@@ -5,8 +5,7 @@ from typing import Any
 import h5py
 import numpy as np
 
-from .models import SimulationResult
-from .wavefront import WavefrontResult
+from .results import SimulationResult, WavefrontResult
 
 
 def _json_default(value: Any) -> Any:

@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .materials import Material
+from .results import SimulationResult as SimulationResult
+from .results import Trajectory as Trajectory
 from .thickness_errors import ResolvedThicknessError
 
 
@@ -168,30 +170,3 @@ class Aperture:
             raise ValueError("invalid aperture dimensions")
         if self.shape not in ("rectangular", "elliptical"):
             raise ValueError("unsupported aperture shape")
-
-
-@dataclass
-class Trajectory:
-    z: np.ndarray
-    position: np.ndarray
-    angle: np.ndarray
-    weight: np.ndarray
-    labels: tuple[str, ...]
-
-
-@dataclass
-class SimulationResult:
-    source: RayBundle
-    detector: RayBundle
-    detector_z: float
-    trajectory: Trajectory
-    envelope: dict[str, np.ndarray]
-    focus: dict[str, float]
-    initial_weight: float
-    aperture_loss: float
-    absorption_loss: float
-    metadata: dict[str, object] = field(default_factory=dict)
-    profile: np.ndarray | None = None
-    stats: dict[str, object] | None = None
-    profile_coordinates: np.ndarray | None = None
-    profile_extent: tuple[float, float, float, float] | None = None

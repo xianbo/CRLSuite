@@ -12,6 +12,23 @@ from crlsim.thickness_errors import (
 from crlsim.wavefront import simulate_wavefront
 
 
+def test_compatibility_exports_preserve_identity():
+    from crlsim import errors, thickness_errors
+    from crlsim.errors import io, model
+
+    assert thickness_errors.ThicknessSamples is model.ThicknessSamples
+    assert thickness_errors.ThicknessMap is model.ThicknessMap
+    assert thickness_errors.ResolvedThicknessError is model.ResolvedThicknessError
+    assert thickness_errors.load_thickness_map is io.load_thickness_map
+    assert thickness_errors.resolve_thickness_error is io.resolve_thickness_error
+    assert thickness_errors._xyz_to_grid is io._xyz_to_grid
+    assert errors.ThicknessSamples is model.ThicknessSamples
+    assert errors.ThicknessMap is model.ThicknessMap
+    assert errors.ResolvedThicknessError is model.ResolvedThicknessError
+    assert errors.load_thickness_map is io.load_thickness_map
+    assert errors.resolve_thickness_error is io.resolve_thickness_error
+
+
 def write_map(path, values, dataset="thickness_residual"):
     with h5py.File(path, "w") as handle:
         handle.create_dataset(dataset, data=values)

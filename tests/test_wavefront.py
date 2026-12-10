@@ -2,12 +2,60 @@ import numpy as np
 import pytest
 
 from crlsim import BERYLLIUM, DIAMOND, Aperture, Detector, LensStack, Source
+from crlsim.wave import (
+    aperture_transfer,
+    axis,
+    centered_convolve,
+    detector_transfer,
+    lens_transfer,
+    phase_gradient,
+    propagate,
+)
+from crlsim.wave import normalize_wave_points as wave_normalize_wave_points
+from crlsim.wave.abcd import magnification, stack_focal_positions
+from crlsim.wave.adaptive import simulate_wavefront_adaptive as adaptive_entrypoint
+from crlsim.wave.diagnostics import field_phase_space, field_waist_positions
+from crlsim.wave.engine import simulate_wavefront as engine_entrypoint
+from crlsim.wave.source import angular_capture, point_source_field, source_kernel
 from crlsim.wavefront import (
+    _angular_capture,
+    _aperture_transfer,
+    _axis,
+    _centered_convolve,
+    _detector_transfer,
+    _field_phase_space,
+    _field_waist_positions,
+    _lens_transfer,
+    _magnification,
     _phase_gradient,
+    _point_source_field,
+    _propagate,
+    _source_kernel,
+    _stack_focal_positions,
     normalize_wave_points,
     simulate_wavefront,
     simulate_wavefront_adaptive,
 )
+
+
+def test_wavefront_kernel_compatibility_aliases():
+    assert _axis is axis
+    assert normalize_wave_points is wave_normalize_wave_points
+    assert _propagate is propagate
+    assert _phase_gradient is phase_gradient
+    assert _centered_convolve is centered_convolve
+    assert _lens_transfer is lens_transfer
+    assert _aperture_transfer is aperture_transfer
+    assert _detector_transfer is detector_transfer
+    assert _point_source_field is point_source_field
+    assert _source_kernel is source_kernel
+    assert _angular_capture is angular_capture
+    assert _magnification is magnification
+    assert _stack_focal_positions is stack_focal_positions
+    assert _field_phase_space is field_phase_space
+    assert _field_waist_positions is field_waist_positions
+    assert simulate_wavefront is engine_entrypoint
+    assert simulate_wavefront_adaptive is adaptive_entrypoint
 
 
 def test_wavefront_free_space_preserves_power():

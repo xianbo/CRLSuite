@@ -1,6 +1,29 @@
+from types import SimpleNamespace
+
 import matplotlib.pyplot as plt
 
+from crlsim import app
 from crlsim.app import CRLSuiteApp
+from crlsim.gui import theme
+from crlsim.gui.report import (
+    _draw_report_tables,
+    _focus_sort_key,
+    _report_number,
+    _report_parameter_tables,
+    build_report_figure,
+)
+
+
+def test_report_helpers_are_direct_compatibility_aliases():
+    assert CRLSuiteApp._report_number is _report_number
+    assert CRLSuiteApp._focus_sort_key is _focus_sort_key
+    assert CRLSuiteApp._report_parameter_tables is _report_parameter_tables
+    assert CRLSuiteApp._draw_report_tables is _draw_report_tables
+
+
+def test_theme_constants_are_reexported_from_app():
+    for name in ("BG", "PANEL", "INK", "MUTED", "BLUE", "RED"):
+        assert getattr(app, name) is getattr(theme, name)
 
 
 def test_focus_sort_key_is_safe_for_unexpected_labels():
@@ -51,6 +74,56 @@ def test_report_parameter_tables_are_pure():
     tables = CRLSuiteApp._report_parameter_tables(data)
     assert tables[1][2][0][0] == "CRL1"
     assert data == original
+
+
+def test_build_report_figure_constructs_schematic_and_tables_without_app_state():
+    data = {
+        "mode": "1D",
+        "engine": "ray",
+        "energy": 12.0,
+        "source_z": 0.0,
+        "spatial_kind": "point",
+        "size_x": 0.0,
+        "divergence_kind": "collimated",
+        "div_x": 0.0,
+        "stacks": [
+            {
+                "location": 1.0,
+                "enabled": True,
+                "axis": "x",
+                "material": "Be",
+                "shape": "parabolic",
+                "count": 1.0,
+                "radius": 0.05,
+                "aperture": 0.5,
+                "apex": 0.03,
+                "pitch": 0.08,
+            }
+        ],
+        "apertures": [],
+        "detectors": [{"location": 2.0}],
+    }
+    result = SimpleNamespace(
+        detector_z=2.0,
+        stats={"fwhm": 2e-6, "CRL1 focus x": 1.5},
+        metadata={},
+        focus={},
+    )
+
+    figure = build_report_figure(data, [result], ["2.0"], 0, result)
+
+    assert len(figure.axes) == 2
+    assert figure.axes[0].get_ylabel() == "X envelope (µm)"
+    assert [text.get_text() for text in figure.axes[1].texts] == [
+        "Source",
+        "CRLs",
+        "Results",
+        "CRL Focus Positions",
+    ]
+    result_table = figure.axes[1].tables[2]
+    assert result_table[(1, 0)].get_text().get_text() == "Detector 1"
+    assert result_table[(1, 2)].get_text().get_text() == "2"
+    plt.close(figure)
 
 
 def test_gui_input_updates_wave_points_to_normalized_value():
