@@ -198,6 +198,8 @@ def build_configuration(
 def _normalized_stack(stack: Mapping[str, Any]) -> dict[str, Any]:
     source = deepcopy(dict(stack))
     result = {**STACK_DEFAULTS, **source}
+    if result["error_files"] in (None, "[]"):
+        result["error_files"] = []
     result["aperture_y"] = source.get("aperture_y", result["aperture"])
     if result["shape"] == "cylindrical":
         result["shape"] = "parabolic"

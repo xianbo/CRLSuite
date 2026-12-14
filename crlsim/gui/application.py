@@ -478,7 +478,9 @@ class CRLSuiteApp(tk.Tk):
                 self.add_detector(detector)
             for kind, optic in prepared.optics:
                 values = {
-                    key: str(value) for key, value in optic.items() if key != "type"
+                    key: value if key == "error_files" else str(value)
+                    for key, value in optic.items()
+                    if key != "type"
                 }
                 if kind == "aperture":
                     self.add_aperture(values)

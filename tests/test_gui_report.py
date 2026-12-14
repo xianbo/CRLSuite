@@ -135,3 +135,18 @@ def test_gui_input_updates_wave_points_to_normalized_value():
         assert app.vars["wave_points"].get() == "1024"
     finally:
         app.destroy()
+
+
+def test_loading_configuration_without_error_keeps_error_unloaded():
+    app = CRLSuiteApp()
+    try:
+        data = app._inputs()
+        data["stacks"][0]["error_files"] = []
+        data["optics"][0]["error_files"] = []
+
+        app._apply_configuration(data)
+
+        assert app.stack_rows[0]["error_files"].get() == ""
+        assert app._inputs()["stacks"][0]["error_files"] == []
+    finally:
+        app.destroy()
